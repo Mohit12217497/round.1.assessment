@@ -1,0 +1,8 @@
+{
+  "scores": {
+    "task_easy_priority": 1.0,
+    "task_medium_route": 1.0,
+    "task_hard_sla": 1.0
+  },
+  "mean": 1.0
+}

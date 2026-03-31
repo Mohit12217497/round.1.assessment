@@ -1,0 +1,125 @@
+Metadata-Version: 2.4
+Name: openenv-support-desk
+Version: 0.1.0
+Summary: IT support ticket triage simulator for OpenEnv (Scaler hackathon)
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+Requires-Dist: openenv-core[core]>=0.2.2
+Requires-Dist: pydantic>=2.0
+Requires-Dist: openai>=1.0
+Provides-Extra: dev
+Requires-Dist: pytest>=8.0.0; extra == "dev"
+Requires-Dist: httpx>=0.27.0; extra == "dev"
+Requires-Dist: openai>=1.0; extra == "dev"
+
+# Support Desk Triage — OpenEnv Environment
+
+A **real-world** simulation of an IT support ticketing queue: agents read tickets, set priority and category, route to queues, link duplicate reports, flag SLA breaches, and assign owners. Built for the **OpenEnv Hackathon × Scaler** with full OpenEnv compliance (`reset` / `step` / `state`), typed Pydantic models, three graded tasks (easy → medium → hard), shaped rewards, Dockerfile, and a baseline `inference.py`.
+
+## Motivation
+
+Support and operations teams triage hundreds of tickets under SLAs. This environment abstracts that workflow into a **textual console** with deterministic ground truth so agents can be trained and evaluated without real PII or live systems.
+
+## Action space (`SupportDeskAction`)
+
+| Field | Meaning |
+|-------|---------|
+| `command` | `list_tickets`, `open_ticket`, `set_priority`, `set_category`, `set_queue`, `link_duplicate`, `set_owner`, `flag_sla_breach`, `finish_episode`, `noop` |
+| `ticket_id` | Primary ticket id (e.g. `T1`) |
+| `value` | Priority (`low`/`medium`/`high`/`critical`), category (`billing`/`technical`/`general`), queue (`billing_queue`/`tech_queue`/`general_queue`), or owner name |
+| `other_ticket_id` | For `link_duplicate`: the duplicate ticket points to the primary |
+
+## Observation space (`SupportDeskObservation`)
+
+| Field | Meaning |
+|-------|---------|
+| `screen` | Console view (queue list or ticket detail) |
+| `mission` | Natural-language task objective |
+| `task_id` | Curriculum task id |
+| `difficulty` | `easy` / `medium` / `hard` |
+| `progress_summary` | How many grader constraints are satisfied (preview) |
+| `last_error` / `hint` | Feedback on invalid actions |
+| `grader_score` | Final score in **[0.0, 1.0]** after `finish_episode` (or step limit) |
+| `reward` | Shaped step reward; terminal step uses grader mean |
+| `done` | Episode finished |
+
+## Tasks and graders
+
+| Task id | Difficulty | Objective (summary) |
+|---------|------------|---------------------|
+| `task_easy_priority` | Easy | Set **priority** and **category** on one billing ticket |
+| `task_medium_route` | Medium | Assign the correct **queue** for three tickets |
+| `task_hard_sla` | Hard | Link duplicate, set **critical** on outage, **SLA breach** flag, **owner** on primary |
+
+Graders are **deterministic**, return the mean of binary constraints in **[0, 1]**, and differ across tasks (so scores are not constant).
+
+## Rewards
+
+- Small positive rewards for valid informational actions (`list_tickets`, `open_ticket`).
+- Positive rewards for correct field updates; penalties for invalid commands or excessive `noop`.
+- One-time **shaping bonuses** when individual constraints become true (visible in `progress_summary`).
+- Episode ends on **`finish_episode`** or **step limit**; terminal `grader_score` is the official evaluation.
+
+## Setup
+
+```bash
+cd /path/to/this/repo
+pip install -e ".[dev]"
+```
+
+### Run the API server
+
+```bash
+uv run server
+# or
+python -m uvicorn support_desk_env.server.app:app --host 0.0.0.0 --port 8000
+```
+
+### Validate (OpenEnv CLI)
+
+```bash
+pip install openenv-core
+openenv validate
+openenv validate --url http://127.0.0.1:8000   # with server running
+```
+
+### Baseline inference
+
+Uses the **OpenAI** client with:
+
+- `API_BASE_URL` — LLM endpoint (e.g. `https://router.huggingface.co/v1`)
+- `MODEL_NAME` — model id
+- `HF_TOKEN` — API key (or `OPENAI_API_KEY`)
+
+If no key is set, the script runs a **deterministic oracle** so scores stay reproducible (typically **1.0** on all three tasks).
+
+```bash
+python inference.py
+```
+
+### Tests
+
+```bash
+pytest -q
+```
+
+### Docker
+
+```bash
+docker build -t support-desk-openenv .
+docker run -p 8000:8000 support-desk-openenv
+```
+
+## Hugging Face Space
+
+- Use this repo as a **Docker** Space (tag `openenv` if required by the hackathon).
+- Ensure the container listens on `$PORT` (the `Dockerfile` defaults to `8000`).
+- Set **Server** / **OpenEnv** expectations: health on `/` and environment routes per OpenEnv (`/reset`, `/step`, `/state`).
+
+## Baseline scores (oracle, no LLM)
+
+With the bundled oracle policy, expected **mean grader score ≈ 1.0** across `task_easy_priority`, `task_medium_route`, and `task_hard_sla`. Your LLM-backed runs will vary; report them in submissions.
+
+## License
+
+Apache-2.0 compatible; attribution to Meta OpenEnv patterns.
